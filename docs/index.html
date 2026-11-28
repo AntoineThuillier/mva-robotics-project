@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMP reimplementation: videos</title>
+<style>
+  :root {
+    --ink: #1f2330; --muted: #5d6475; --line: #e3e5ea; --bg: #fafafa;
+    --red: #c9191e; --blue: #27348b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { border-bottom: 4px solid; border-image: linear-gradient(90deg, var(--blue), #a1006b, var(--red)) 1; padding-bottom: 16px; margin-bottom: 8px; }
+  h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 1.2rem; margin: 36px 0 4px; }
+  p { margin: 6px 0; }
+  .sub { color: var(--muted); }
+  .links a { display: inline-block; margin: 8px 12px 0 0; color: var(--blue); font-weight: 600; text-decoration: none; }
+  .links a:hover { text-decoration: underline; }
+  .legend { font-size: .9rem; color: var(--muted); background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-top: 16px; }
+  .legend b.c { color: #1f77b4; } .legend b.g { color: #2ca02c; } .legend b.o { color: #ff7f0e; } .legend b.r { color: #d62728; }
+  .grid { display: grid; gap: 14px; margin-top: 12px; grid-template-columns: 1fr; }
+  @media (min-width: 720px) { .grid.two { grid-template-columns: 1fr 1fr; } .grid.three { grid-template-columns: 1fr 1fr 1fr; } }
+  figure { margin: 0; background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  figure.learned { border-top: 4px solid var(--red); }
+  figure.baseline { border-top: 4px solid var(--muted); }
+  figure.data { border-top: 4px solid var(--blue); }
+  video, figure img { display: block; width: 100%; height: auto; background: #fff; }
+  figcaption { padding: 8px 12px 10px; font-size: .92rem; }
+  figcaption b { display: block; }
+  .script { font-size: .9rem; color: var(--muted); }
+  footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--line); font-size: .85rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>AMP: Adversarial Motion Priors, a reimplementation</h1>
+    <p class="sub">Videos of our MVA Robotics project. We reimplement
+      <em>AMP: Adversarial Motion Priors for Stylized Physics-Based Character Control</em>
+      (Peng et al., SIGGRAPH 2021) on the Target Heading and Target Location tasks.</p>
+    <div class="links">
+      <a href="https://github.com/AntoineThuillier/mva-robotics-project">Code on GitHub →</a>
+      <a href="https://arxiv.org/abs/2104.02180">Original paper →</a>
+    </div>
+    <p class="legend">In the videos:
+      <b class="c">blue</b> simulated character,
+      <b class="g">green</b> target direction (length = target speed v*),
+      <b class="o">orange</b> velocity of the center of mass,
+      <b class="r">red</b> target (Target Location).
+      Real time, about 20&nbsp;s per video.</p>
+  </header>
+
+  <section>
+    <h2>1. Same task, with or without a motion prior</h2>
+    <p>Target Heading: move in the target direction at the target speed. Without data, PPO solves the task with a hunched, unnatural gait. With AMP, the style reward keeps the character upright, with a mocap-like gait.</p>
+    <p class="script">Script: 2&nbsp;m/s straight, 90° turn at 4&nbsp;s, 4&nbsp;m/s at 8&nbsp;s, 135° turn at 12&nbsp;s, 1&nbsp;m/s at 16&nbsp;s.</p>
+    <div class="grid two">
+      <figure class="baseline">
+        <video src="videos/heading_ppo.mp4" muted loop playsinline controls preload="metadata"></video>
+        <figcaption><b>PPO only (task reward, no data)</b>Best task return, but unnatural motion.</figcaption>
+      </figure>
+      <figure class="learned">
+        <video src="videos/heading_amp_locomotion.mp4" muted loop playsinline controls preload="metadata"></video>
+        <figcaption><b>AMP, Locomotion dataset</b>Task reward + style reward from the discriminator.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. The dataset sets the style</h2>
+    <p>Same task and same script, only the mocap dataset changes. The Walk policy keeps walking (about 1&nbsp;m/s) even when 4&nbsp;m/s is asked; Run and Locomotion reach the high speeds. This is the effect shown in Fig.&nbsp;4 of the paper.</p>
+    <div class="grid three">
+      <figure class="learned">
+        <video src="videos/heading_amp_walk.mp4" muted loop playsinline controls preload="metadata"></video>
+        <figcaption><b>AMP, Walk</b>9 clips, 230&nbsp;s</figcaption>
+      </figure>
+      <figure class="learned">
+        <video src="videos/heading_amp_run.mp4" muted loop playsinline controls preload="metadata"></video>
+        <figcaption><b>AMP, Run</b>47 clips, 204&nbsp;s</figcaption>
+      </figure>
+      <figure class="learned">
+        <video src="videos/heading_amp_locomotion.mp4" muted loop playsinline controls preload="metadata"></video>
+        <figcaption><b>AMP, Locomotion</b>Walk + Run, 56 clips, 434&nbsp;s</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. Target Location</h2>
+    <p>Reach a target point. Left of each video: the character; right: top view of its trajectory and of the target.</p>
+    <p class="script">Script: target 8&nbsp;m away at 45° to the left, then at 10&nbsp;s 2&nbsp;m to the right, then at 14&nbsp;s 6&nbsp;m behind.</p>
+    <div class="grid two">
+      <figure class="baseline">
+        <video src="videos/location_ppo.mp4" muted loop playsinline controls preload="metadata"></video>
+        <figcaption><b>PPO only</b></figcaption>
+      </figure>
+      <figure class="learned">
+        <video src="videos/location_amp_locomotion.mp4" muted loop playsinline controls preload="metadata"></video>
+        <figcaption><b>AMP, Locomotion</b>Target speed growing with the distance.</figcaption>
+      </figure>
+    </div>
+    <div class="grid" style="margin-top:14px">
+      <figure>
+        <img src="img/location_comparison.png" alt="Learning curves and speed towards the target versus remaining distance, for AMP Walk, Run, Locomotion and PPO only">
+        <figcaption><b>Speed follows the dataset</b>Right: median speed towards the target vs remaining distance. AMP Walk stays at walking speed, AMP Run goes faster, AMP Locomotion speeds up when the target is far.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>4. What the discriminator compares against</h2>
+    <p>A running clip of the mocap dataset, played back in the simulator. The policy never imitates a clip directly: clips are only the "real" examples of the discriminator and the initial states of the episodes.</p>
+    <div class="grid two">
+      <figure class="data">
+        <video src="videos/mocap_run.mp4" muted loop playsinline controls preload="metadata"></video>
+        <figcaption><b>Mocap clip (Run dataset)</b>Data from MimicKit.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <footer>
+    MVA Robotics course project, December 2026. Simulation with Newton through MimicKit; AMP, environments and evaluation reimplemented by us.
+  </footer>
+</main>
+<script>
+  // Play a video only while it is on screen (lighter on phones).
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) e.target.play().catch(() => {});
+      else e.target.pause();
+    }
+  }, { threshold: 0.4 });
+  document.querySelectorAll("video").forEach((v) => io.observe(v));
+</script>
+</body>
+</html>
