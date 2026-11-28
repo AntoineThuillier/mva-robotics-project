@@ -75,3 +75,36 @@ For each run, in `outputs/rl/<run>/videos/`:
 
 (In the scripted video, the last target appears at 14 s, 6 m behind: Walk and Locomotion have
 not quite reached it at 20 s, Run and PPO have.)
+
+## v* growing with the distance (28 Nov 2026)
+
+Since Run and Locomotion never really run with v* = 1 m/s, two more runs use
+v* = clamp(0.5 d, 1, 3) m/s (`configs/location/*_vdist_env.yaml`, `amp/location_env.py`):
+`amp_location_locomotion_vdist` (gelinotte) and `amp_location_run_vdist` (dindon), 200 M samples.
+Dashed lines on the figure above.
+
+| Run | Return | Falls | Targets reached | Time to reach 10 m | Peak median speed |
+|---|---|---|---|---|---|
+| AMP Locomotion, v* = 1 | 0.536 | 0/32 | 59/60 | 8.4 s | 1.50 m/s |
+| AMP Locomotion, v*(d) | 0.572 | 1/32 | 60/60 | 7.9 s | 1.76 m/s |
+| AMP Run, v* = 1 | 0.610 | 1/32 | 59/60 | 6.4 s | 1.90 m/s |
+| AMP Run, v*(d) | 0.608 | 0/32 | 59/60 | 5.7 s | 2.22 m/s |
+
+The returns are not strictly comparable: each run is scored with its own r_G, and v*(d) asks for
+more (r_vel < 1 below 3 m/s when the target is far).
+
+Median speed towards the target (m/s), by remaining distance:
+
+| Run | 1-2 m | 3-4 m | 5-6 m | 6-7 m | 7-8 m |
+|---|---|---|---|---|---|
+| AMP Locomotion, v*(d) | 1.14 | 1.62 | 1.76 | 1.63 | 1.57 |
+| AMP Run, v*(d) | 1.21 | 1.86 | 2.01 | 2.22 | 2.12 |
+
+- **Faster, but only partly**: +0.25 m/s for Locomotion, +0.3 m/s for Run at the peak, still well
+  below the 3 m/s asked for and the 2.4 m/s of the Run clips. The speed-up stays modest because at
+  v = 2 m/s with v* = 3, r_vel = exp(-4 (1 - 2/3)^2) = 0.64 is still worth 0.26 out of 0.4: the
+  task loses little by not running, while the style reward pays for running (AMP Run v*(d): 0.50
+  → 0.34 during training).
+- The speed drops again beyond 8 m: these steps are the first second of the episode, when the
+  character starts from the mocap pose and turns towards the target.
+- Videos: `outputs/rl/amp_location_*_vdist/videos/`.
