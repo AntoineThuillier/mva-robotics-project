@@ -265,6 +265,9 @@ def build_env(env_file, num_envs, device, engine_file):
     if env_name == "task_location":
         from amp.location_env import build_location_env
         return build_location_env(num_envs, device, env_file=env_file, engine_file=engine_file)
+    if env_name == "imitation":
+        from amp.imitation_env import build_imitation_env
+        return build_imitation_env(num_envs, device, env_file=env_file, engine_file=engine_file)
     raise ValueError(f"unknown env_name {env_name} in {env_file}")
 
 
@@ -280,6 +283,8 @@ def main():
     p.add_argument("--model_file", default="")
     p.add_argument("--test_episodes", type=int, default=32)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--no_int_models", action="store_true",
+                   help="do not keep a copy of the model every iters_per_output iterations (disk quota)")
     p.add_argument("--device", default="cuda:0")
     args = p.parse_args()
 
@@ -303,7 +308,7 @@ def main():
         out_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy(agent_config, out_dir / "agent_config.yaml")
         shutil.copy(env_config, out_dir / "env_config.yaml")
-        trainer.train(int(args.max_samples), out_dir)
+        trainer.train(int(args.max_samples), out_dir, save_int_models=not args.no_int_models)
     else:
         info = trainer.test(args.test_episodes)
         print(f"Mean return: {info['mean_return']:.3f}  mean episode length: {info['mean_ep_len']:.1f}"
