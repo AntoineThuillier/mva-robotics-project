@@ -11,6 +11,18 @@ Two steps:
     python validation/poster_filmstrip.py record --run_dir outputs/rl/amp_location_locomotion_vdist
     MUJOCO_GL=egl python validation/poster_filmstrip.py render --run_dir outputs/rl/amp_location_locomotion_vdist
 
+Target Heading (--task heading): the goal is a direction straight ahead of the character (the way it
+faces at reset) and a fixed target speed --speed, no drift, turn or speed change; no flag is drawn.
+For rows drawn at the same scale (outputs/heading/make_style_strobe.py), render a time window with
+--t_start/--t_end and a fixed width --span (m), the frame starting --x0 m from the first drawn pose:
+
+    python validation/poster_filmstrip.py record --task heading --run_dir outputs/rl/amp_run_6 --seconds 8
+    python validation/poster_filmstrip.py render --task heading --run_dir outputs/rl/amp_run_6 --t_start 5 --t_end 7.05 --span 9.4 --x0 -0.6 --width 3600 --height 800
+
+(--t_end is exclusive: 7.05 keeps the pose at 7 s.) Files: <out_dir>/filmstrip_heading_<run>_v<speed>.npz/.png.
+
+(on Windows, render without MUJOCO_GL=egl: EGL is Linux only, the default OpenGL backend is used.)
+
 record runs from the project root with the project venv (.venv); add --device cpu (and
 CUDA_VISIBLE_DEVICES=) when the GPU is busy.
 """
@@ -59,6 +71,44 @@ def record(run_dir, dist, seconds, seed, device):
     print(f"{run_dir.name}: target at {dist} m, final distance {d[-1]:.2f} m, min {d.min():.2f} m "
           f"at {d.argmin() * dt:.2f} s, end of episode at step {done_at}")
     return dict(body_pos=pos, body_rot_xyzw=rot, tar=tar, names=np.array(names), dt=dt)
+
+
+def record_heading(run_dir, speed, seconds, seed, device):
+    """Target Heading: goal straight ahead (the way the character faces at reset), v* = speed fixed.
+    Same keys as record(); tar is a point 100 m ahead along the target direction (it only sets the
+    camera direction, no flag is drawn), tar_dir the target direction."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import load_envs
+    load_envs.DEVICE = device
+    import eval_policy
+    import video_policy
+    import torch
+    from util import torch_util as tu
+    eval_policy.DEVICE = device
+
+    env = eval_policy.run_env(run_dir, 1)
+    policy = eval_policy.load_policy(env, run_dir)
+    names = env._kin_char_model.get_body_names()
+    cid = env._get_char_id()
+    torch.manual_seed(seed)
+    env.reset()
+    env._tar_heading[:] = tu.calc_heading(env._ref_root_rot)            # straight ahead
+    pol = video_policy.scripted(env, policy, [(0.0, 0.0, speed)])
+    pos, rot, done_at = [], [], None
+    dt = env._engine.get_timestep()
+    for k in range(int(round(seconds / dt))):
+        _, _, done, _ = env.step(pol(env))
+        pos.append(env._engine.get_body_pos(cid)[0].cpu().numpy().copy())
+        rot.append(env._engine.get_body_rot(cid)[0].cpu().numpy().copy())      # xyzw
+        if done_at is None and done[0].item() != 0:
+            done_at = k
+    pos, rot = np.array(pos), np.array(rot)
+    d = env._tar_dir[0].cpu().numpy()
+    tar = np.array([pos[0, 0, 0] + 100 * d[0], pos[0, 0, 1] + 100 * d[1], 0.0])
+    v = (pos[-1, 0, :2] - pos[len(pos) // 2, 0, :2]) @ d / ((len(pos) - 1 - len(pos) // 2) * dt)
+    print(f"{run_dir.name}: v* = {speed} m/s, speed over the second half {v:.2f} m/s, "
+          f"end of episode at step {done_at}")
+    return dict(body_pos=pos, body_rot_xyzw=rot, tar=tar, tar_dir=d, names=np.array(names), dt=dt)
 
 
 # ======== render ========
@@ -128,7 +178,11 @@ def add_flag(scn, tar, height=2.0):
     return add
 
 
-def render(rec, out, stride, t_end, width, height, rgba, elevation, flag_side, fovy_deg):
+def render(rec, out, stride, t_end, width, height, rgba, elevation, flag_side, fovy_deg,
+           t_start=0.0, span=None, x0=-0.6, flag=True):
+    """t_start/t_end: drawn time window (s). span: fixed frame width (m), the frame starting x0 m
+    from the first drawn pose along the start -> target direction (default: fit all the poses).
+    flag: draw the flag and the success circle on the target (Target Location)."""
     import mujoco
     model = build_model()
     data = mujoco.MjData(model)
@@ -145,8 +199,9 @@ def render(rec, out, stride, t_end, width, height, rgba, elevation, flag_side, f
     dt = float(rec["dt"])
     tar = rec["tar"]
     n = pos.shape[0] if t_end is None else min(pos.shape[0], int(round(t_end / dt)))
-    frames = list(range(0, n, stride))
-    if frames[-1] != n - 1:
+    k0 = int(round(t_start / dt))
+    frames = list(range(k0, n, stride))
+    if span is None and frames[-1] != n - 1:
         frames.append(n - 1)
 
     # camera: perpendicular to the start -> target direction, which goes left to right
@@ -154,9 +209,14 @@ def render(rec, out, stride, t_end, width, height, rgba, elevation, flag_side, f
     m = tar[:2] - start[:2]
     az = math.degrees(math.atan2(m[1], m[0])) + 90.0
     roots = pos[frames, 0]
-    lo = np.minimum(roots[:, :2].min(0), tar[:2]); hi = np.maximum(roots[:, :2].max(0), tar[:2])
-    centre = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, 0.85])
-    span = float(np.linalg.norm(hi - lo)) + 1.6
+    if span is None:                        # fit the poses and the target
+        lo = np.minimum(roots[:, :2].min(0), tar[:2]); hi = np.maximum(roots[:, :2].max(0), tar[:2])
+        centre = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, 0.85])
+        span = float(np.linalg.norm(hi - lo)) + 1.6
+    else:                                   # fixed width, from x0 m before the first drawn pose
+        u = m / np.linalg.norm(m)
+        c = roots[0, :2] + u * (x0 + span / 2)
+        centre = np.array([c[0], c[1], 0.85])
 
     cam = mujoco.MjvCamera()
     cam.type = mujoco.mjtCamera.mjCAMERA_FREE
@@ -182,6 +242,22 @@ def render(rec, out, stride, t_end, width, height, rgba, elevation, flag_side, f
     for k in frames[1:]:
         set_pose(model, data, rec, k, body_ids)
         mujoco.mjv_addGeoms(model, data, opt, pert, mujoco.mjtCatBit.mjCAT_DYNAMIC, scn)
+    if flag:
+        draw_flag(scn, tar, az, flag_side)
+    viewport = mujoco.MjrRect(0, 0, width, height)
+    mujoco.mjr_render(viewport, scn, con)
+    img = np.empty((height, width, 3), dtype=np.uint8)
+    mujoco.mjr_readPixels(img, None, viewport, con)
+    img = np.flipud(img)
+    import imageio.v3 as iio
+    iio.imwrite(out, img)
+    con.free(); ctx.free()
+    print(f"{len(frames)} poses, {frames[0] * dt:.2f} to {frames[-1] * dt:.2f} s -> {out}")
+
+
+def draw_flag(scn, tar, az, flag_side):
+    """Flag on the target and 0.5 m success circle on the ground (Target Location)."""
+    import mujoco
     add = add_flag(scn, tar)
     # red flag cloth, pointing away from the camera side so it is seen flat
     fwd = np.array([math.cos(math.radians(az - 90)), math.sin(math.radians(az - 90)), 0.0])
@@ -195,16 +271,6 @@ def render(rec, out, stride, t_end, width, height, rgba, elevation, flag_side, f
             [tar[0] + 0.5 * math.cos(a), tar[1] + 0.5 * math.sin(a), 0.005],
             np.column_stack([[-math.sin(a), math.cos(a), 0], [0, 0, 1], [math.cos(a), math.sin(a), 0]]),
             [.86, .27, .27, .8])
-
-    viewport = mujoco.MjrRect(0, 0, width, height)
-    mujoco.mjr_render(viewport, scn, con)
-    img = np.empty((height, width, 3), dtype=np.uint8)
-    mujoco.mjr_readPixels(img, None, viewport, con)
-    img = np.flipud(img)
-    import imageio.v3 as iio
-    iio.imwrite(out, img)
-    con.free(); ctx.free()
-    print(f"{len(frames)} poses, {n * dt:.2f} s -> {out}")
 
 
 def main():
@@ -224,18 +290,30 @@ def main():
     p.add_argument("--fovy", type=float, default=10.0, help="vertical field of view (deg)")
     p.add_argument("--flag_side", type=float, default=1.0)
     p.add_argument("--rgba", type=float, nargs=4, default=[0.45, 0.52, 0.66, 1.0])
+    p.add_argument("--task", choices=["location", "heading"], default="location")
+    p.add_argument("--speed", type=float, default=4.0, help="heading: target speed v* (m/s)")
+    p.add_argument("--t_start", type=float, default=0.0, help="first drawn time (s)")
+    p.add_argument("--span", type=float, default=None,
+                   help="fixed frame width (m), default: fit the poses (and the target)")
+    p.add_argument("--x0", type=float, default=-0.6, help="with --span: frame start, from the first drawn pose (m)")
     args = p.parse_args()
     run_dir = PROJECT / args.run_dir
     out_dir = PROJECT / args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    npz = out_dir / f"filmstrip_{run_dir.name}.npz"
+    name = f"filmstrip_{run_dir.name}" if args.task == "location" else f"filmstrip_heading_{run_dir.name}_v{args.speed:g}"
+    npz = out_dir / f"{name}.npz"
     if args.step == "record":
-        np.savez(npz, **record(run_dir, args.dist, args.seconds, args.seed, args.device))
+        if args.task == "location":
+            rec = record(run_dir, args.dist, args.seconds, args.seed, args.device)
+        else:
+            rec = record_heading(run_dir, args.speed, args.seconds, args.seed, args.device)
+        np.savez(npz, **rec)
         print(f"-> {npz}")
     else:
         rec = dict(np.load(npz))
-        render(rec, out_dir / f"filmstrip_{run_dir.name}.png", args.stride, args.t_end,
-               args.width, args.height, np.array(args.rgba, np.float32), args.elevation, args.flag_side, args.fovy)
+        render(rec, out_dir / f"{name}.png", args.stride, args.t_end,
+               args.width, args.height, np.array(args.rgba, np.float32), args.elevation, args.flag_side, args.fovy,
+               t_start=args.t_start, span=args.span, x0=args.x0, flag=args.task == "location")
 
 
 if __name__ == "__main__":
