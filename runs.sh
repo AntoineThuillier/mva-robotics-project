@@ -42,10 +42,11 @@ if [ "$1" = eval ]; then
 fi
 
 # ======== queue ========
-# to complete series 2 and 4 (amp_run_4 was stopped: its folder is overwritten)
-amp locomotion 2
-amp run 4
-amp walk 4
-amp locomotion 4
+# series 7: series 6 with disc_steps 32, does Run get a speed floor as in the article (Fig. 4)?
+amp run 7
+python -u validation/speed_vs_target.py --run_dir outputs/rl/amp_run_7
+# series 8: series 6 with D's stepsize x 12.5 (same D / policy stepsize ratio as the article)
+amp run 8
+python -u validation/speed_vs_target.py --run_dir outputs/rl/amp_run_8
 
 echo "$(date +%H:%M) all runs done"
